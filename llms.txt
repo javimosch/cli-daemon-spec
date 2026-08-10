@@ -1,0 +1,80 @@
+# cli-daemon-spec
+
+> A convention for giving an agent-first CLI a `daemon start|stop|status` lifecycle
+> built on `serve --host --port`, `GET /_health`, and `POST /_shutdown`. Small on
+> purpose: two HTTP routes, one subcommand triple. Add it to a new tool in ~30-45
+> minutes. Scoped to process lifecycle only — no OS boot persistence (systemd/launchd).
+
+You are likely here because you are adding background daemon management to a CLI,
+or standardizing one that already exists ad hoc. Read in this order:
+
+- [PROTOCOL.md](PROTOCOL.md): the normative contract — serve, health, shutdown,
+  daemon lifecycle, the PID-file alternative, interface binding. Start here for
+  "what MUST be true".
+- [RECIPE.md](RECIPE.md): the how-to with machin and Go snippets, plus a PID-file
+  variant for tools with no HTTP server. Start here for "how do I add it".
+- [health.schema.json](health.schema.json): JSON Schema for the `/_health` response.
+- [SKILL.md](SKILL.md): a drop-in skill — "add daemon lifecycle to this CLI".
+
+## The contract, minimally
+
+Serve (foreground, loopback by default — NEVER default to 0.0.0.0):
+
+    <tool> serve [--host 127.0.0.1] [--port N]
+    -> stderr: "[serve] listening on http://127.0.0.1:N"  (never stdout)
+
+Health (open, no auth, fast):
+
+    GET /_health  -> 200 {"ok":true,"service":"myapp","pid":N}
+                  -> 503 {"ok":false,...} if the tool considers itself unhealthy
+
+Shutdown (token-gated the moment the bind isn't loopback):
+
+    POST /_shutdown  -> 200 {"ok":true,"stopping":true}, then exit(0)
+    if --host wasn't 127.0.0.1/localhost:
+      requires  Authorization: Bearer <token>  (from ~/.<tool>/shutdown.token, 0600)
+      else 403, process keeps running
+
+Daemon lifecycle (built on the above; all idempotent):
+
+    <tool> daemon start  [--host H] [--port N]
+      -> spawn serve detached, poll /_health (100ms steps, 5s timeout)
+      -> already running?  {"ok":true,"daemon":"already_running",...}  exit 0
+      -> healthy in time?  {"ok":true,"daemon":"started",...}          exit 0
+      -> timeout?          exit 100 (external/integration)
+
+    <tool> daemon stop   [--host H] [--port N]
+      -> not running?      {"ok":true,"daemon":"already_stopped"}      exit 0
+      -> POST /_shutdown (+ token if gated), poll /_health until down (5s timeout)
+      -> stopped?          {"ok":true,"daemon":"stopped"}              exit 0
+      -> still up?         exit 110 (internal)
+
+    <tool> daemon status [--host H] [--port N]
+      -> running:  {"ok":true,"daemon":"running",...}   exit 0
+      -> stopped:  {"ok":true,"daemon":"stopped"}        exit 3
+
+No HTTP server? Use the PID-file variant (RECIPE.md Step 4): fork+PID file+SIGTERM,
+same subcommand names, same idempotency rules, `kill(pid,0)` for status.
+
+## What NOT to do
+
+  - don't default `--host` to 0.0.0.0 (loopback by default, explicit opt-in for LAN/public)
+  - don't leave /_shutdown unauthenticated once bound off-loopback (DoS button otherwise)
+  - don't replace health polling with a fixed sleep() (flaky or slow)
+  - don't fail the idempotent cases (start-when-running, stop-when-stopped are successes)
+  - don't block indefinitely on /_health//_shutdown from the CLI side (bound every wait)
+
+## Scope note
+
+This spec is process lifecycle only (start/stop/probe for a session or a
+supervisor's lifetime). It deliberately excludes OS-level boot persistence
+(systemd user/system units, launchd) — see README.md for why that's a separate,
+harder, currently-unadopted problem this spec doesn't try to solve yet.
+
+## Reference implementations (prior art this spec formalizes)
+
+chatsnip (machin, PID-file + fork/setsid/kill), machin-cms (machin, HTTP-probe +
+system() spawn + /_health + /_shutdown) independently converged on the same
+subcommand names with different mechanisms — 20+ machin tools already expose
+/_health and /_shutdown ad hoc. This spec is the write-up of that convergence,
+plus the interface-binding and shutdown-auth rules none of them had yet.

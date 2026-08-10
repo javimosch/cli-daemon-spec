@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/javimosch/cli-daemon-spec/health.schema.json",
+  "title": "cli-daemon-spec /_health response",
+  "description": "The JSON body returned by a conforming tool's GET /_health endpoint.",
+  "type": "object",
+  "required": ["ok"],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "description": "true if the process considers itself healthy; false (with HTTP 503) otherwise."
+    },
+    "service": {
+      "type": "string",
+      "description": "the tool's short name, so a caller polling several daemons can tell them apart."
+    },
+    "pid": {
+      "type": "integer",
+      "description": "the process id, useful for a PID-file-based caller to cross-check identity."
+    }
+  },
+  "additionalProperties": true
+}
