@@ -1,6 +1,6 @@
 # Recipe — add daemon lifecycle to a CLI
 
-The how-to companion to [PROTOCOL.md](PROTOCOL.md) (version 2.0). Four steps;
+The how-to companion to [PROTOCOL.md](PROTOCOL.md) (version 2.1). Four steps;
 Go and machin reference snippets.
 
 If your tool has **no embedded HTTP server**, read step 1's `SIGTERM` note, then
@@ -362,65 +362,80 @@ ssh deploy@host 'systemctl --user restart myapp'   # if systemd runs it
 ## No-HTTP variant
 
 With no health endpoint, `kill(pid, 0)` cannot show that a PID is yours, so a
-strong check is required (PROTOCOL.md §5.5). Here the worker holds an `flock` on
-its PID file for as long as it lives. Held lock: the daemon is running and the
-file names it. Free lock: it is not running, whatever the file says.
+strong check is required (PROTOCOL.md §5.5). Here the worker holds an `fcntl`
+lock on its PID file for as long as it lives, and the kernel says who holds it.
+The file's content is not a PID: it says where that PID is valid.
 
-**Go** (Unix):
+**Go** (Linux):
 
 ```go
-// lockHolder returns (held, pid, err). The file is never deleted: unlinking a
-// lock file lets two processes lock two different files at the same path.
-func lockHolder(path string) (bool, int, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, 0, nil
-	}
-	if err != nil {
-		return false, 0, err // cannot determine -> exit 110
-	}
-	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
-	if err == nil {
-		return false, 0, nil // closing releases our probe lock
-	}
-	if !errors.Is(err, syscall.EWOULDBLOCK) {
-		return false, 0, err
-	}
-	return true, readPid(path), nil
+func wholeFile() *syscall.Flock_t { // Start and Len 0: the whole file
+	return &syscall.Flock_t{Type: syscall.F_WRLCK, Whence: io.SeekStart}
 }
 
-// The worker calls this first and keeps the file open until it exits.
-// Go opens files close-on-exec, so commands it runs do not inherit the lock.
-func lockPidFile(path string) (*os.File, error) {
+func scope() string { // this boot and this PID namespace
+	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	ns, _ := os.Readlink("/proc/self/ns/pid")
+	return strings.TrimSpace(string(boot)) + " " + ns
+}
+
+// holder returns the daemon's PID, or 0 if nothing holds the lock. It takes none.
+// An error means "cannot determine". The file is never deleted: unlinking a lock
+// file lets two processes lock two different files at the same path.
+func holder(path string) (int, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	lock := wholeFile()
+	if err := syscall.FcntlFlock(f.Fd(), syscall.F_GETLK, lock); err != nil {
+		return 0, err
+	}
+	if lock.Type == syscall.F_UNLCK {
+		return 0, nil
+	}
+	where, err := io.ReadAll(f)
+	if err != nil || string(where) != scope() || lock.Pid <= 1 {
+		return 0, errors.New("locked, but not by a verifiable local process")
+	}
+	return int(lock.Pid), nil
+}
+
+var pidFile *os.File // keeps it open: a collected file is closed, and unlocked
+
+// The worker calls this first, and never opens the file again: closing any
+// descriptor of it would drop the lock.
+func lockPidFile(path string) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, wholeFile()); err != nil {
 		f.Close()
-		return nil, err // another worker holds it
+		return err // another worker holds it
 	}
-	if err := f.Truncate(0); err == nil {
-		_, err = f.WriteString(strconv.Itoa(os.Getpid()))
+	pidFile = f
+	if err := f.Truncate(0); err != nil {
+		return err
 	}
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
+	_, err = f.WriteString(scope())
+	return err
 }
 ```
 
-- `start`: held → `already_running`. Otherwise spawn the worker as in
-  `daemonStart`, poll until `lockHolder` reports held with the child's PID, then
-  report `started`; else terminate the child and exit `100`.
-- `stop`: error → `110`. Not held → `already_stopped`. Held with `pid > 1` →
-  `SIGTERM`, poll until the lock is free, `stopped`; else `110`.
-- `status`: held → exit `0`; free → exit `3`; error → `110`.
-
-There is a very short interval between a new worker taking the lock and replacing
-the old file content. `start` must not report success until the content matches.
+- `start`: error → `110`. Held → `already_running`. Otherwise spawn the worker as
+  in `daemonStart`, poll until `holder` returns the child's PID, then report
+  `started`; else terminate the child and exit `100`.
+- `stop`: error → `110`. `0` → `already_stopped` (but see PROTOCOL.md §5.5 if
+  anything else says it may run). A PID → `SIGTERM` it, poll until `holder`
+  returns `0`, `stopped`; else `110`.
+- `status`: a PID → exit `0`; `0` → exit `3`; error → `110`.
+- A worker that runs child processes stays until they have exited, so that the
+  lock is freed only when the work has ended.
 
 ---
 
@@ -455,7 +470,6 @@ kill -CONT $P
 myapp daemon stop --port 8080      # stopped, exit 0
 ```
 
-(The `sleep` calls here only pace a manual test.)
 ## If you still ship `/_shutdown` (deprecated)
 
 Don't add it to a new tool. If you can't remove it yet, it needs the token on
@@ -483,16 +497,3 @@ func handleShutdown(token string, stop func()) http.HandlerFunc {
 ```
 
 There is no loopback exemption and no "empty token means open" branch.
-
-## Gotchas
-
-- **A PID file is a hint, not an identity.** Verify before signalling.
-- **A health timeout is not "stopped".** Check whether connections are refused
-  and whether the recorded process is gone.
-- **Write the PID file from the parent, after health confirms the child.** A child
-  that writes it before binding can erase the record of the daemon that actually
-  holds the port.
-- **Redirect the daemon's output** to a log file, or a crash is silent.
-- **A fixed sleep before checking health is flaky or slow.** Poll with a bound.
-- **Check your HTTP client's default timeout**, or a hung daemon hangs the CLI.
-- **Loopback is not private behind a reverse proxy.**

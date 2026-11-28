@@ -3,7 +3,7 @@
 A tiny, copy-pasteable convention for giving any command-line tool a
 **`daemon start|stop|status`** lifecycle, built on a bind-configurable
 **`serve`** command, a **`GET /_health`** route, and a **PID file + `SIGTERM`**
-stop. Protocol version **2.0** ([what changed](PROTOCOL.md#10-changes-from-10-and-migration)).
+stop. Protocol version **2.1** ([what changed](PROTOCOL.md#10-changes-and-migration)).
 
 ```sh
 myapp daemon start --port 8080
@@ -89,7 +89,10 @@ spec should exist once that's equally true of OS service registration.
 - **Remote servers:** run the `daemon` command on the server (e.g. over SSH), or
   use its supervisor. Nothing is started or stopped over HTTP.
 - A tool with **no embedded HTTP server** uses the same subcommands, with a
-  required strong identity check (such as a held `flock`).
+  required strong identity check (such as an `fcntl` lock whose holder the kernel
+  names; `flock` alone is not enough).
+- **Never signal a PID from a shared record**, such as a database another machine
+  writes to.
 
 Full details in [PROTOCOL.md](PROTOCOL.md).
 
@@ -111,7 +114,7 @@ no-HTTP variant.
 ## Reference implementations
 
 These are the prior art that version 1.0 was extracted from. **They have not
-been checked against version 2.0**, so don't read this table as a conformance
+been checked against any 2.x version**, so don't read this table as a conformance
 claim.
 
 | Tool | Language | Mechanism when surveyed |

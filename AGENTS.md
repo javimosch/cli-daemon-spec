@@ -30,8 +30,9 @@ agents maintaining this spec.
   they were checked against). Update the table when a new tool adopts it.
 - **Security claims need evidence.** Don't say a named tool is vulnerable or conforming
   unless it was verified; say what was reproduced and how.
-- **Invariants (2.0).** Never signal an unverified PID; never allow an unauthenticated
-  `/_shutdown` on any bind; never require that route.
+- **Invariants (since 2.0).** Never signal an unverified PID, or one taken from a
+  shared record; never allow an unauthenticated `/_shutdown` on any bind; never
+  require that route.
 - **Keep the scope boundary explicit.** This spec is process lifecycle only. If someone
   proposes adding OS boot-persistence (systemd/launchd unit registration), that's a
   different, harder problem with no convergent prior art yet — don't fold it in here;

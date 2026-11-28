@@ -5,7 +5,7 @@ description: Add a daemon lifecycle (`daemon start|stop|status`) to an agent-fir
 
 # Add daemon lifecycle to a CLI (cli-daemon-spec convention)
 
-Give a CLI a `daemon start|stop|status` lifecycle (cli-daemon-spec 2.0). Full
+Give a CLI a `daemon start|stop|status` lifecycle (cli-daemon-spec 2.1). Full
 norms in [PROTOCOL.md](PROTOCOL.md); full how-to (machin + Go + no-HTTP) in
 [RECIPE.md](RECIPE.md). This skill is the checklist.
 
@@ -40,8 +40,9 @@ norms in [PROTOCOL.md](PROTOCOL.md); full how-to (machin + Go + no-HTTP) in
      - connection refused and no record / process gone / proven different →
        `already_stopped`, exit 0.
      - anything else (hung, live unverified PID, wrong service) → `110`, signal
-       nothing, keep the record. Only a strong check (held `flock`, or start
-       time + boot ID) allows signalling without a health answer.
+       nothing, keep the record. Only a strong check (an `fcntl` lock whose holder
+       the kernel names, or start time + boot ID; not `flock` alone) allows
+       signalling without a health answer.
    - `status`: healthy → exit `0`; otherwise `stopped`, exit `3`.
 
 5. **No `/_shutdown`.** It is optional, deprecated and not recommended. If an
@@ -78,7 +79,9 @@ suspended with `kill -STOP`, leaving both processes alive.
 ## Gotchas
 
 - **A PID file is a hint, not an identity**; `kill(pid,0)` proves only that some
-  process has that PID.
+  process has that PID. Never signal a PID from a shared database or API.
+- **Without HTTP:** if anything else says the instance may run, a missing local
+  record means `110`, not `already_stopped`. A worker waits for its children.
 - **A health timeout is not "stopped".**
 - **Don't let the child write the PID file before it binds**: a failed second
   start would erase the real daemon's record.

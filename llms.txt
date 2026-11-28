@@ -2,15 +2,15 @@
 
 > A convention for giving an agent-first CLI a `daemon start|stop|status` lifecycle
 > built on `serve --host --port`, `GET /_health`, and a PID file + SIGTERM stop that
-> verifies identity first. Protocol 2.0. Scoped to process lifecycle only — no OS boot
+> verifies identity first. Protocol 2.1. Scoped to process lifecycle only — no OS boot
 > persistence (systemd/launchd).
 
 You are likely here because you are adding background daemon management to a CLI,
 or standardizing one that already exists ad hoc. Read in this order:
 
 - [PROTOCOL.md](PROTOCOL.md): the normative contract — serve, health, daemon
-  lifecycle, PID verification, deprecated shutdown route, binding, 1.0 -> 2.0
-  migration (§10). Start here for "what MUST be true".
+  lifecycle, PID verification, deprecated shutdown route, binding, migration
+  (§10). Start here for "what MUST be true".
 - [RECIPE.md](RECIPE.md): the how-to with machin and Go snippets, plus a variant
   for tools with no HTTP server. Start here for "how do I add it".
 - [health.schema.json](health.schema.json): JSON Schema for the `/_health` response.
@@ -54,9 +54,15 @@ Daemon lifecycle (all idempotent, local machine only, every wait bounded):
       -> own service answers 200: {"ok":true,"daemon":"running",...}  exit 0
       -> otherwise:               {"ok":true,"daemon":"stopped"}      exit 3
 
-Strong check (optional with HTTP, REQUIRED without it): a flock the daemon holds
-on its PID file for life (not inherited by children), or recorded process start
-time + boot id. kill(pid,0) is NOT identity.
+Strong check (optional with HTTP, REQUIRED without it): an fcntl record lock the
+daemon holds on its PID file for life (signal the PID that F_GETLK returns, never
+file content; daemon never reopens the file), or recorded process start time +
+boot id. flock alone does NOT identify the holder. kill(pid,0) is NOT identity.
+Never signal a PID from a shared database or API response.
+
+Without HTTP: a missing local record is not proof it stopped if other evidence
+says it may run (exit 110). A daemon with child processes waits for them before
+exiting.
 
 Remote servers: run the daemon command on the server (e.g. ssh host '<tool>
 daemon stop') or use its supervisor. Not over HTTP.
@@ -87,4 +93,4 @@ harder, currently-unadopted problem this spec doesn't try to solve yet.
 
 chatsnip (machin, PID file) and machin-cms (machin, HTTP probe + /_shutdown)
 independently converged on the same subcommand names; version 1.0 was extracted
-from them. Neither has been checked against 2.0.
+from them. Neither has been checked against any 2.x version.

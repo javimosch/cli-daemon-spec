@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/javimosch/cli-daemon-spec/health.schema.json",
   "title": "cli-daemon-spec /_health response",
-  "description": "The JSON body returned by GET /_health (cli-daemon-spec 2.0), for both 200 and 503.",
+  "description": "The JSON body returned by GET /_health (cli-daemon-spec 2.x), for both 200 and 503.",
   "type": "object",
   "required": ["ok", "service", "pid"],
   "properties": {

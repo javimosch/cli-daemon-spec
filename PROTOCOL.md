@@ -1,6 +1,6 @@
 # The daemon lifecycle convention — protocol
 
-Version 2.0 (changes from 1.0 and migration: §10). The key words MUST, MUST NOT,
+Version 2.1 (changes and migration: §10). The key words MUST, MUST NOT,
 SHOULD, SHOULD NOT, and MAY are used as in RFC 2119.
 
 This document defines a convention with three parts: a **bind-configurable serve
@@ -224,6 +224,11 @@ That is intended: signalling it behind the supervisor's back is the wrong tool.
 A PID file can be stale (crash, reboot), and the operating system reuses PIDs. A
 number read from a file is **never by itself** permission to signal.
 
+The PID to signal MUST come from this machine: the instance's PID file or the
+kernel. A PID from a shared database, an API response or any other record that
+another machine can write MUST NOT be signalled, even if the record also names a
+host. (`/_health` in §5.2 only confirms the local record.)
+
 ### 5.1 The file
 
 - MUST live in a per-user directory that other users cannot write to (reference:
@@ -255,15 +260,39 @@ local-only rule in §4. A short window between check and signal remains.
 ### 5.3 Strong checks (OPTIONAL with HTTP)
 
 A strong check identifies the process using only local operating system facts, so
-it works when the daemon cannot answer:
+it works when the daemon cannot answer. Either of these is one:
 
-- an exclusive `flock` that the daemon takes on its PID file and holds for its
-  whole life: the kernel releases it when the holders of that open file are gone.
-  The descriptor MUST NOT be inherited by child processes (close-on-exec, and
-  closed in forked children), or a surviving child keeps the lock; or
-- the process start time **and** boot ID, recorded with the PID and compared
-  before signalling (Linux: field 22 of `/proc/<pid>/stat`, and
-  `/proc/sys/kernel/random/boot_id`).
+**A POSIX record lock (RECOMMENDED).** The daemon takes an `fcntl` write lock
+(`F_SETLK`) on its PID file and holds it for its whole life. A client asks with
+`F_GETLK`, and the **kernel** names the holder. The PID to signal is the one the
+kernel returns, never the file's content, and it MUST be greater than 1. Asking
+takes no lock, so it cannot disturb a daemon that is starting, and forked
+children do not inherit the lock.
+
+- The daemon MUST NOT open its PID file again: closing **any** descriptor of a
+  file releases all of the process's record locks on it. This includes a
+  descriptor closed by `exec`. A process also cannot see its own lock.
+- If another host or PID namespace could see the file (a shared home directory, a
+  volume mounted into a container), the holder's PID may mean nothing here. After
+  taking the lock, the daemon MUST write its boot ID and PID namespace to the
+  file, and the client MUST compare them with its own before signalling.
+
+**Process start time and boot ID**, recorded with the PID and compared before
+signalling (Linux: field 22 of `/proc/<pid>/stat`, and
+`/proc/sys/kernel/random/boot_id`; compare the PID namespace too if the file is
+shared as above).
+
+**`flock` alone is not a strong check.** It shows that *some* process holds the
+file, not which one. Between a new daemon taking the lock and replacing the
+content, the file still names the previous daemon, whose PID may have been
+reused. A tool that uses `flock` MUST also verify the recorded PID by start time
+and boot ID before signalling it. Probing also takes a lock: while a client holds
+a shared probe lock, the daemon's non-blocking exclusive lock fails, so the daemon
+MUST retry it for a bounded time. The `flock` descriptor MUST NOT be inherited by
+child processes (close-on-exec, and closed in forked children), or a surviving
+child keeps the lock. (Both `flock` behaviors, and `F_GETLK` naming the holder
+while the file held another number, were reproduced on Linux 6.8. Other systems
+were not tested.)
 
 `kill(pid, 0)`, the process name, and "the PID file exists" are **not** strong
 checks. `kill(pid, 0)` is useful only in the negative: if it fails, no process
@@ -283,10 +312,28 @@ answer, a strong check (§5.3) is **REQUIRED**:
   detach, and report `started` only once the child is verified and recorded;
   else exit `100`.
 - `stop`: verified → `SIGTERM`, wait for exit (bounded), `stopped`; on timeout,
-  `110`. No record, process gone, or proven to be a different process →
+  `110`. No record (but see "A missing record" below), process gone, or proven
+  to be a different process →
   `already_stopped`, exit 0. Cannot determine → `110`, signal nothing.
 - `status`: verified → `running`, exit 0; proven not running → `stopped`, exit 3;
   cannot determine → `110`.
+
+**A missing record is not always proof.** The PID file is per user and per
+machine. If it is the only trace of an instance, "no record" means it is not
+running. A tool that has other evidence the instance may be running (a database
+record shared between machines, a job another user or host started) MUST NOT
+report it as stopped on the strength of a missing local file: `stop` and `status`
+exit `110`, say which path they looked at, and leave the shared record unchanged.
+
+**Child processes.** The daemon's exit, or its released lock, says nothing about
+processes it started. A daemon whose work runs in child processes MUST, on
+`SIGTERM`, ask them to end, and SHOULD NOT exit before they have. If they do not
+end, `stop` times out with `110`, which is the truthful answer. Forwarding the
+signal and then exiting at once does not meet this: a child that ignores
+`SIGTERM` keeps working while `stop` reports `stopped`. A tool MUST NOT claim
+that more has stopped than it has checked. (Found while fixing exactly this in a
+job supervisor: with a command that ignored `SIGTERM`, the supervisor exited and
+the command ran on.)
 
 ---
 
@@ -356,7 +403,21 @@ as specified in §5.5, with §5.1's file rules.
 
 ---
 
-## 10. Changes from 1.0, and migration
+## 10. Changes and migration
+
+### From 2.0 to 2.1
+
+Stop, with or without HTTP, never takes its PID from a shared record. For strong
+checks: an `fcntl` record lock is added and recommended; `flock` alone no longer
+qualifies, because it does not identify the holder. For tools without HTTP, a
+missing local record is not proof when other evidence exists, and a daemon waits
+for its children. An HTTP tool with no strong check needs no change. To migrate
+from `flock`, take an `fcntl` lock instead ([RECIPE.md](RECIPE.md#no-http-variant)),
+or add the start time and boot ID check. A daemon already running holds the old
+kind of lock, which `F_GETLK` does not report on Linux: stop it with the old
+binary before upgrading, or the new `stop` would call it already stopped.
+
+### From 1.0 to 2.0
 
 | Topic | 1.0 | 2.0 |
 |---|---|---|
