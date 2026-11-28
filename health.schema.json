@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/javimosch/cli-daemon-spec/health.schema.json",
   "title": "cli-daemon-spec /_health response",
-  "description": "The JSON body returned by a conforming tool's GET /_health endpoint.",
+  "description": "The JSON body returned by GET /_health (cli-daemon-spec 2.0), for both 200 and 503.",
   "type": "object",
-  "required": ["ok"],
+  "required": ["ok", "service", "pid"],
   "properties": {
     "ok": {
       "type": "boolean",
@@ -16,7 +16,8 @@
     },
     "pid": {
       "type": "integer",
-      "description": "the process id, useful for a PID-file-based caller to cross-check identity."
+      "minimum": 1,
+      "description": "the PID of the process that daemon stop signals. stop requires it to equal the PID file entry, and never signals a PID of 1 or less."
     }
   },
   "additionalProperties": true

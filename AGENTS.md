@@ -10,7 +10,7 @@ agents maintaining this spec.
 |---|---|
 | `README.md` | agent-first overview — the contract in one breath, scope, reference implementations |
 | `PROTOCOL.md` | normative contract (MUST/SHOULD) — the authoritative spec |
-| `RECIPE.md` | how-to with reference snippets (machin + Go), including the PID-file variant |
+| `RECIPE.md` | how-to with reference snippets (machin + Go), including the no-HTTP variant |
 | `llms.txt` | machine-first entry point — agents fetch this first |
 | `health.schema.json` | JSON Schema for the `/_health` response |
 | `SKILL.md` | drop-in skill at the repo root |
@@ -26,8 +26,12 @@ agents maintaining this spec.
 - **Keep snippets runnable.** Code in RECIPE.md should be copy-pasteable into a real tool.
   Use `myapp` as the placeholder tool name.
 - **Reference implementations are real.** Only list tools that actually conform (or that
-  the spec was extracted from — see README's "prior art" framing). Update the table when
-  a new tool adopts it.
+  the spec was extracted from — see README's "prior art" framing, and say which version
+  they were checked against). Update the table when a new tool adopts it.
+- **Security claims need evidence.** Don't say a named tool is vulnerable or conforming
+  unless it was verified; say what was reproduced and how.
+- **Invariants (2.0).** Never signal an unverified PID; never allow an unauthenticated
+  `/_shutdown` on any bind; never require that route.
 - **Keep the scope boundary explicit.** This spec is process lifecycle only. If someone
   proposes adding OS boot-persistence (systemd/launchd unit registration), that's a
   different, harder problem with no convergent prior art yet — don't fold it in here;
@@ -55,9 +59,11 @@ sed -e 's#\[PROTOCOL.md\](PROTOCOL.md)#[PROTOCOL.md](../../PROTOCOL.md)#' \
 ## When a new tool adopts the convention
 
 1. Add it to the reference implementations table in `README.md`.
-2. Verify it actually conforms: loopback default on `serve`, `/_health` open and fast,
-   `/_shutdown` token-gated off-loopback, `daemon start/stop/status` idempotent.
-3. If it introduces a new adoption shape (a new language, or the PID-file variant done
+2. Verify it actually conforms (PROTOCOL.md §9): loopback default on `serve`, `/_health`
+   open with `service` and `pid`, no `/_shutdown` (or one authenticated on every bind and
+   failing closed), `daemon start/stop/status` idempotent, `stop` refusing unmanaged and
+   unverified processes.
+3. If it introduces a new adoption shape (a new language, or the no-HTTP variant done
    differently), add a snippet to `RECIPE.md`.
 
 ## When the spec changes
@@ -67,12 +73,14 @@ sed -e 's#\[PROTOCOL.md\](PROTOCOL.md)#[PROTOCOL.md](../../PROTOCOL.md)#' \
 3. Update `llms.txt` with the minimal contract summary.
 4. Update `SKILL.md` and the in-repo copy (keep them in sync per the sed recipe above).
 5. Update `health.schema.json` if the response shape changes.
-6. Bump the version in `PROTOCOL.md`'s header.
+6. Bump the version in `PROTOCOL.md`'s header; for a breaking change, record what
+   changed and how to migrate (§10), and update the version in `llms.txt`, `README.md`,
+   `RECIPE.md` and the skill.
+7. Update `README.md`.
+8. Run the `RECIPE.md` snippets against its "Verify" section.
 
-## Known open item
+## machin note
 
-The machin-specific gap documented in RECIPE.md Step 1 (`listen()` always binds
-`0.0.0.0`, no host parameter) is a real upstream limitation, not a spec ambiguity. If
-`listen_on(host, port)` (or an overload) lands in machin, update RECIPE.md Step 1 and
-README's caveat section to drop the "honest gap" framing and show the real binding
-call instead.
+The 1.0 gap (`listen()` binds `0.0.0.0` with no host parameter) is closed upstream:
+`listen_on(host, port)`, plus `serve_on`/`serve_on_quiet` in `machweb`. Snippets use
+those.
