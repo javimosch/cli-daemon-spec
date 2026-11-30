@@ -9,6 +9,15 @@ Give a CLI a `daemon start|stop|status` lifecycle (cli-daemon-spec 2.1). Full
 norms in [PROTOCOL.md](../../PROTOCOL.md); full how-to (machin + Go + no-HTTP) in
 [RECIPE.md](../../RECIPE.md). This skill is the checklist.
 
+## Scope boundary
+
+This lifecycle is process management for a login session or a supervisor's
+lifetime. It does **not** install or manage OS boot persistence (systemd,
+launchd, Windows services). If a deployment must survive reboots, the installer
+or orchestrator owns service registration. Run `<tool> serve` under that
+supervisor and manage it with `systemctl`/`launchctl`; `daemon stop`
+intentionally refuses a supervisor-run server.
+
 ## Decide the shape first
 
 - **Tool has an HTTP server**: `/_health` + PID file + `SIGTERM`.
